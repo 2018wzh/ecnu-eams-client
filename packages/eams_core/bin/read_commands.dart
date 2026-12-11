@@ -51,6 +51,23 @@ Future<void> runReadCommand(
         turnId,
         semesterId: config.semesterId,
       );
+      if (action == 'timetable') {
+        stage = 'timetable';
+        final weekText = (args['week'] as String).trim();
+        final week = weekText.isEmpty ? null : positiveOption('week');
+        if (week != null && week > 30) {
+          throw const FormatException('--week 必须在 1 至 30');
+        }
+        final selected = await api.getSelectedLessons(
+          turnId,
+          account.studentId,
+        );
+        output({
+          ...scope.toJson(),
+          'timetable': buildTimetable(selected: selected, week: week).toJson(),
+        });
+        return;
+      }
       if (action == 'selected') {
         stage = 'selected-lessons';
         output({

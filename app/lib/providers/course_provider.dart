@@ -35,6 +35,8 @@ class CourseProvider with ChangeNotifier {
   DateTime? _scheduledStartTime;
   final List<Map<String, dynamic>> _robTargets = [];
   final List<Map<String, dynamic>> _monitorTargets = [];
+  final List<Map<String, dynamic>> _previewTargets = [];
+  int? _timetableWeek;
   final Map<int, TaskUpdate> _robStates = {};
   final Map<int, TaskUpdate> _monitorStates = {};
   AutomationRunner? _robRunner, _monitorRunner;
@@ -67,6 +69,18 @@ class CourseProvider with ChangeNotifier {
   List<Map<String, dynamic>> get robTargets => List.unmodifiable(_robTargets);
   List<Map<String, dynamic>> get monitorTargets =>
       List.unmodifiable(_monitorTargets);
+  List<Map<String, dynamic>> get previewTargets =>
+      List.unmodifiable(_previewTargets);
+  int? get timetableWeek => _timetableWeek;
+
+  void setTimetableWeek(int? week) {
+    if (week != null && (week < 1 || week > 30)) {
+      throw RangeError.range(week, 1, 30, 'week');
+    }
+    _timetableWeek = week;
+    _changed();
+  }
+
   Map<int, Map<String, dynamic>> get robTargetStatuses =>
       _statusMaps(_robStates);
   Map<int, Map<String, dynamic>> get monitorTargetStatuses =>
@@ -130,6 +144,8 @@ class CourseProvider with ChangeNotifier {
     _filterConditions = null;
     _robTargets.clear();
     _monitorTargets.clear();
+    _previewTargets.clear();
+    _timetableWeek = null;
     _robStates.clear();
     _monitorStates.clear();
     _scheduledStartTime = null;
@@ -171,6 +187,10 @@ class CourseProvider with ChangeNotifier {
         .map((v) => Map<String, dynamic>.from(v as Map),
       ),
     );
+    _previewTargets.addAll(
+      (data['previewTargets'] as List? ?? [])
+          .map((v) => Map<String, dynamic>.from(v as Map)),
+    );
     for (final raw in data['robStates'] as List) {
       final state = TaskUpdate.fromJson(Map<String, dynamic>.from(raw as Map));
       _robStates[state.lessonId] = state;
@@ -191,6 +211,7 @@ class CourseProvider with ChangeNotifier {
       'scheduledStartTime': _scheduledStartTime?.toUtc().toIso8601String(),
       'robTargets': _robTargets,
       'monitorTargets': _monitorTargets,
+      'previewTargets': _previewTargets,
       'robStates': _robStates.values.map((v) => v.toJson()).toList(),
       'filters': _filterConditions,
     });
@@ -220,6 +241,7 @@ class CourseProvider with ChangeNotifier {
     if (hasUncertainActions) throw StateError('存在未确认提交，请先核对结果');
     _robTargets.clear();
     _monitorTargets.clear();
+    _previewTargets.clear();
     _robStates.clear();
     _monitorStates.clear();
     await saveAutomationState();
@@ -515,8 +537,15 @@ class CourseProvider with ChangeNotifier {
     _changed();
   }
 
-  void addRobTarget(Map<String, dynamic> course, {int virtualCost = 0}) =>
-      _addTarget(_robTargets, course, virtualCost);
+  void addRobTarget(Map<String, dynamic> course, {int virtualCost = 0}) {
+    _addTarget(_robTargets, course, virtualCost);
+    final before = _previewTargets.length;
+    _previewTargets.removeWhere((item) => item['id'] == course['id']);
+    if (_previewTargets.length != before) {
+      _save();
+      _changed();
+    }
+  }
   void addMonitorTarget(Map<String, dynamic> course, {int virtualCost = 0}) =>
       _addTarget(_monitorTargets, course, virtualCost);
   void _addTarget(List<Map<String, dynamic>> targets,
@@ -553,6 +582,47 @@ class CourseProvider with ChangeNotifier {
     _monitorStates.remove(id);
     _save();
     _changed();
+  }
+
+  void addPreviewTarget(Map<String, dynamic> course) {
+    if (_stateKey == null) throw StateError('请先选择轮次');
+    final id = course['id'];
+    if (id is! int || id <= 0) {
+      throw const FormatException('课程缺少有效教学班 ID');
+    }
+    if (_selectedCourses.any((item) => item['id'] == id)) {
+      throw StateError('该课程已在已选课程中');
+    }
+    if (_robTargets.any((item) => item['id'] == id)) {
+      throw StateError('该课程已在抢课列表');
+    }
+    if (_previewTargets.any((item) => item['id'] == id)) return;
+    if (_previewTargets.length >= 100) {
+      throw StateError('最多支持 100 门试排课程');
+    }
+    _previewTargets.add({...course});
+    _save();
+    _changed();
+  }
+
+  void removePreviewTarget(int id) {
+    final before = _previewTargets.length;
+    _previewTargets.removeWhere((item) => item['id'] == id);
+    if (_previewTargets.length == before) return;
+    _save();
+    _changed();
+  }
+
+  Future<bool> promotePreviewTarget(int id) async {
+    final index = _previewTargets.indexWhere((item) => item['id'] == id);
+    if (index < 0) return false;
+    final course = Map<String, dynamic>.from(_previewTargets[index]);
+    final alreadyTarget = _robTargets.any((item) => item['id'] == id);
+    if (!alreadyTarget) addRobTarget(course);
+    _previewTargets.removeWhere((item) => item['id'] == id);
+    _save();
+    _changed();
+    return !alreadyTarget;
   }
 
   void moveRobTarget(int index, int delta) {

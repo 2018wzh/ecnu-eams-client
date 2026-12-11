@@ -6,7 +6,7 @@ import '../providers/course_provider.dart';
 import '../utils/error_dialog.dart';
 import '../services/credentials.dart';
 import 'course_search_screen.dart';
-import 'selected_courses_screen.dart';
+import 'timetable_screen.dart';
 import 'rob_screen.dart';
 import 'monitor_screen.dart';
 import 'about_screen.dart';
@@ -109,7 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: const [
           _TurnSelector(),
           CourseSearchScreen(),
-          SelectedCoursesScreen(),
+          TimetableScreen(),
           RobScreen(),
           MonitorScreen(),
         ],
@@ -131,8 +131,8 @@ class _HomeScreenState extends State<HomeScreen> {
             label: '搜索课程',
           ),
           NavigationDestination(
-            icon: Icon(Icons.book),
-            label: '已选课程',
+            icon: Icon(Icons.grid_view),
+            label: '课表',
           ),
           NavigationDestination(
             icon: Icon(Icons.flash_on),

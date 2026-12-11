@@ -57,7 +57,27 @@ class QuerySchool {
     if (path.contains('/query-condition/')) return reply({});
     if (path.contains('/selected-lessons/'))
       return reply([
-        {'id': 3},
+        {
+          'id': 3,
+          'code': 'L3',
+          'course': {'nameZh': '测试课程'},
+          'scheduleGroups': [
+            {
+              'id': 1,
+              'default': true,
+              'dateTimePlace': {'textZh': '4~9周 星期五 6~8节 普陀校区 文史楼107'},
+              'schedules': [
+                {
+                  'weekday': 5,
+                  'startUnit': 6,
+                  'endUnit': 8,
+                  'startTime': 1300,
+                  'entTime': 1535,
+                },
+              ],
+            },
+          ],
+        },
       ]);
     if (path.endsWith('/count-info'))
       return reply({'stdCount': 12, 'limitCount': 20});
@@ -105,6 +125,40 @@ void main() {
       expect(outputs.last['ok'], isTrue);
       expect(outputs[1]['counts']['3']['stdCount'], 12);
       expect(outputs[1]['counts']['3']['retakeCount'], 1);
+      final timetableOutputs = <Map<String, dynamic>>[];
+      for (final args in [
+        <String>['--action', 'timetable'],
+        <String>['--action', 'timetable', '--week', '10'],
+      ]) {
+        final code = await runCli(
+          ['--config', encoded, ...args],
+          apiFactory: school.api,
+          stateDirectory: dir,
+          readOutput: timetableOutputs.add,
+        );
+        expect(code, 0, reason: args.join(' '));
+      }
+      final allWeek = timetableOutputs[0]['timetable'];
+      expect(allWeek['week'], isNull);
+      expect(allWeek['maxWeek'], 9);
+      expect(allWeek['entries'], hasLength(1));
+      expect(allWeek['entries'][0]['source'], 'selected');
+      expect(allWeek['entries'][0]['groups'][0]['slots'][0]['weekday'], 5);
+      expect(allWeek['entries'][0]['groups'][0]['slots'][0]['startUnit'], 6);
+      expect(allWeek['entries'][0]['groups'][0]['slots'][0]['endUnit'], 8);
+      final tenthWeek = timetableOutputs[1]['timetable'];
+      expect(tenthWeek['week'], 10);
+      expect(tenthWeek['entries'][0]['activeThisWeek'], isFalse);
+      expect(tenthWeek['entries'][0]['conflicts'], isEmpty);
+      expect(
+        await runCli(
+          ['--config', encoded, '--action', 'timetable', '--week', '0'],
+          apiFactory: school.api,
+          stateDirectory: dir,
+          readOutput: (_) {},
+        ),
+        1,
+      );
       expect(jsonEncode(outputs), isNot(contains('test-token')));
       expect(await dir.list().isEmpty, isTrue);
       expect(

@@ -13,6 +13,7 @@ eams --config "<Base64配置>" --action courses --turn 123 --course "课程名" 
 eams --config "<Base64配置>" --action courses --turn 123 --available --with-seats
 eams --config "<Base64配置>" --action selected --turn 123
 eams --config "<Base64配置>" --action count --turn 123 --lesson 456
+eams --config "<Base64配置>" --action timetable --week 5
 ```
 
 将示例 ID 替换为 `account` / `courses` 返回的 ID。已绑定轮次的配置不能通过 `--turn` 改为另一轮次。`courses`、`selected`、`count` 在存在多个轮次且配置未绑定时要求明确指定轮次。
@@ -20,6 +21,8 @@ eams --config "<Base64配置>" --action count --turn 123 --lesson 456
 这些操作输出 JSON，成功退出码为 0，失败为 1；不会提交选退课、获取写锁或读写自动任务日志，可以与 GUI 同时运行。只读配置最少为 `{"version":1,"token":"当前Token"}` 的标准 Base64；可附加 `studentId`、`turnId`、`semesterId`。完整抢课配置也可用于只读操作。凭据仍只从 `--config` 读取。
 
 `verify` 通过 GUI 使用的共享服务依次检查登录身份、轮次与学期、普通课程分页和人数解析、筛选条件、已选课程、服务端可选/有余量筛选，以及一门课程的人数详情。默认从每个轮次的第一页（20 门）开始，再抽查课程名称搜索和另一页（有多页时），不遍历全部课程。它返回各步骤统计，遇到错误会标明失败阶段并返回非零退出码。它不能验证原生窗口布局、账号密码/扫码认证或通知弹窗；这些才需要界面检查。
+
+`timetable` 输出已选课程解析后的时间组、周次、冲突和无法识别的时间；`--week` 是学期周次（1–30，缺省为全部周）。它只读取已选课程，不使用运行锁，也不读写任务日志。CLI 的只读配置不含抢课或试排目标，因此 CLI 课表只包含已选课程；目标与试排叠加在 GUI 中。
 
 `courses` 支持 `--teacher`、`--lesson-name`、`--campus`、`--course-type`、`--course-property`、`--department`、`--major`、`--grade`、`--week`、`--credit-min`、`--credit-max`、`--page` 和 `--page-size`（1–100）。课程人数与 GUI 使用同一套六字段解析，不把跨专业分类与总人数相加或相减。是否可选以学校筛选结果为准。
 

@@ -21,7 +21,7 @@ Future<int> runCli(
     ..addOption(
       'action',
       defaultsTo: 'run',
-      allowed: ['run', 'account', 'courses', 'selected', 'count', 'verify'],
+      allowed: ['run', 'account', 'courses', 'selected', 'count', 'verify', 'timetable'],
       help: 'run 执行自动选课；其他操作只读并输出 JSON',
     )
     ..addOption('turn', help: '只读查询的轮次 ID；account 可列出轮次')

@@ -659,6 +659,32 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          try {
+                            widget.courseProvider
+                                .addPreviewTarget(widget.course);
+                          } catch (e) {
+                            ErrorDialog.showError(
+                                context: context, error: e);
+                            return;
+                          }
+                          if (mounted) {
+                            Navigator.pop(context);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已加入试排')),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.event_note),
+                  label: const Text('加入试排（课表预览）'),
+                ),
+              ),
             ],
           ),
         );
