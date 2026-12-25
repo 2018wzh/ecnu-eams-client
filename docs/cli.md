@@ -18,9 +18,18 @@ eams --config "<Base64配置>" --action timetable --week 5
 
 将示例 ID 替换为 `account` / `courses` 返回的 ID。已绑定轮次的配置不能通过 `--turn` 改为另一轮次。`courses`、`selected`、`count` 在存在多个轮次且配置未绑定时要求明确指定轮次。
 
-这些操作输出 JSON，成功退出码为 0，失败为 1；不会提交选退课、获取写锁或读写自动任务日志，可以与 GUI 同时运行。只读配置最少为 `{"version":1,"token":"当前Token"}` 的标准 Base64；可附加 `studentId`、`turnId`、`semesterId`。完整抢课配置也可用于只读操作。凭据仍只从 `--config` 读取。
+这些操作输出 JSON，成功退出码为 0，失败为 1；不会提交选退课、获取写锁或读写自动任务日志，可以与 GUI 同时运行。只读配置最少为 `{"version":1,"token":"当前Token"}` 的标准 Base64；可附加 `studentId`、`turnId`、`semesterId`。完整抢课配置也可用于只读操作。
 
 `verify` 通过 GUI 使用的共享服务依次检查登录身份、轮次与学期、普通课程分页和人数解析、筛选条件、已选课程、服务端可选/有余量筛选，以及一门课程的人数详情。默认从每个轮次的第一页（20 门）开始，再抽查课程名称搜索和另一页（有多页时），不遍历全部课程。它返回各步骤统计，遇到错误会标明失败阶段并返回非零退出码。它不能验证原生窗口布局、账号密码/扫码认证或通知弹窗；这些才需要界面检查。
+
+## Agent 选课
+
+由宿主向进程注入 GUI 导出的完整 Base64 配置 `EAMS_CONFIG`。只有显式指定 `--action` 或 `--mcp` 才读取该变量，显式 `--config` 优先。不要向模型发送配置。
+
+1. `eams --action plan` 离线预览轮次、学期、目标、志愿点和计划开始时间，不表示官网已接受。`eams --action run --check` 检查身份和轮次。
+2. 用户确认全部目标后执行 `eams --action run --once`，只检查和选课一轮；去掉 `--once` 则持续运行。两者都会等待配置的开始时间。
+3. MCP 使用 `eams --mcp --allow-selection`。调用 `eams_selection_status` 预览，将返回的 `confirmation` 原样传给 `eams_selection_start`。默认一轮，`continuous: true` 持续运行。确认串用于核对目标，不是权限凭据。启动返回不代表选课成功。
+4. 用 `eams_selection_status` 查看当前进程的 `running`、各目标 `phase` 和最终 `exitCode`。`eams_selection_stop` 或关闭输入流会停止后续操作并等待在途请求核对。遇到 `uncertain` 或未确认提交，先到官网核实，禁止自动重试。
 
 `timetable` 输出已选课程解析后的时间组、周次、冲突和无法识别的时间；`--week` 是学期周次（1–30，缺省为全部周）。它只读取已选课程，不使用运行锁，也不读写任务日志。CLI 的只读配置不含抢课或试排目标，因此 CLI 课表只包含已选课程；目标与试排叠加在 GUI 中。
 

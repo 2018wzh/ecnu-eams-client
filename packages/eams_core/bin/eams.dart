@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:args/args.dart';
 import 'package:eams_core/eams_core.dart';
+import 'mcp.dart';
+import 'passkey.dart';
 import 'read_commands.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -13,16 +15,38 @@ Future<int> runCli(
   List<String> arguments, {
   ApiService Function()? apiFactory,
   Directory? stateDirectory,
+  Stream<String>? mcpInput,
+  void Function(String)? mcpOutput,
+  Future<String> Function(String?, String?) passkeyLogin = loginWithBrowser,
   void Function(Map<String, dynamic>)? readOutput,
 }) async {
-  var resultCode = 0;
   final parser = ArgParser()
+    ..addFlag('mcp', negatable: false, help: '启动 MCP stdio 服务（默认只读）')
+    ..addFlag(
+      'interactive-login',
+      negatable: false,
+      help: '在学校官网交互登录，无需密钥（需 Edge）',
+    )
+    ..addOption(
+      'passkey',
+      help: '使用 ecnu-sso-passkey 已绑定的 keystore 文件登录（需 Edge）',
+    )
+    ..addFlag('allow-selection', negatable: false, help: '允许 MCP 执行完整配置中的选课目标')
     ..addOption('config', abbr: 'c', help: 'GUI 导出的 Base64 配置字符串（含 Token）')
     ..addOption(
       'action',
       defaultsTo: 'run',
-      allowed: ['run', 'account', 'courses', 'selected', 'count', 'verify', 'timetable'],
-      help: 'run 执行自动选课；其他操作只读并输出 JSON',
+      allowed: [
+        'run',
+        'plan',
+        'account',
+        'courses',
+        'selected',
+        'count',
+        'verify',
+        'timetable',
+      ],
+      help: 'run 执行自动选课；plan 预览目标；显式指定 action 时可从 EAMS_CONFIG 读取配置',
     )
     ..addOption('turn', help: '只读查询的轮次 ID；account 可列出轮次')
     ..addOption('lesson', help: 'count 操作的教学班 ID')
@@ -52,13 +76,15 @@ Future<int> runCli(
     ..addFlag('version', negatable: false, help: '显示 CLI 版本')
     ..addFlag('help', abbr: 'h', negatable: false);
   ApiService? api;
-  ExecutionLease? lease;
-  StreamSubscription<ProcessSignal>? interrupt;
-  StreamSubscription<ProcessSignal>? terminate;
   try {
     late ArgResults args;
     try {
       args = parser.parse(arguments);
+      if (args.wasParsed('action') && args['config'] == null) {
+        final encoded = Platform.environment['EAMS_CONFIG'];
+        if (encoded != null)
+          args = parser.parse(['--config=$encoded', ...arguments]);
+      }
     } on FormatException {
       throw const FormatException('命令行参数无效，请运行 --help 查看用法');
     }
@@ -75,14 +101,105 @@ Future<int> runCli(
       stdout.writeln('ECNU 选课 CLI\n${parser.usage}');
       return 0;
     }
-    if (args.rest.isNotEmpty || args['config'] == null) {
+    if (args['allow-selection'] as bool && !(args['mcp'] as bool)) {
+      throw const FormatException('--allow-selection 仅用于 --mcp');
+    }
+    final key = args['passkey'] as String?;
+    final interactive = args['interactive-login'] as bool;
+    if (interactive && key != null) {
+      throw const FormatException('--interactive-login 与 --passkey 不能同时使用');
+    }
+    final browserLogin = interactive || key != null;
+    Future<String?> authenticate(
+      String? previous, {
+      required bool writing,
+    }) async {
+      if (!browserLogin) return previous;
+      if (key != null && key.trim().isEmpty)
+        throw const FormatException('请指定密钥文件路径');
+      if (writing) {
+        if (previous == null) throw const FormatException('网页登录选课仍需完整目标配置');
+        AutomationConfig.fromBase64(previous);
+      }
+      return passkeyLogin(key, previous);
+    }
+
+    if (args['mcp'] as bool) {
+      if (args.rest.isNotEmpty ||
+          args.options.any(
+            (key) =>
+                !const {
+                  'mcp',
+                  'config',
+                  'passkey',
+                  'interactive-login',
+                  'allow-selection',
+                }.contains(key) &&
+                args.wasParsed(key),
+          )) {
+        throw const FormatException('--mcp 仅接受登录、配置和选课授权参数');
+      }
+      final encoded = await authenticate(
+        args['config'] as String? ?? Platform.environment['EAMS_CONFIG'],
+        writing: args['allow-selection'] as bool,
+      );
+      if (encoded == null)
+        throw const FormatException('请设置 EAMS_CONFIG 或指定 --config');
+      final ClientConfig config;
+      AutomationConfig? selection;
+      try {
+        config = ClientConfig.fromBase64(encoded);
+        if (args['allow-selection'] as bool)
+          selection = AutomationConfig.fromBase64(encoded);
+      } catch (_) {
+        throw const FormatException('MCP 配置无效，启用选课需要完整配置');
+      }
+      final client = api = (apiFactory ?? ApiService.new)()
+        ..setAuthorization(config.token);
+      client.setPortalSession(selection?.portalSession);
+      final job = selection == null ? null : SelectionJob(selection);
+      try {
+        await serveMcp(
+          mcpInput ??
+              stdin.transform(utf8.decoder).transform(const LineSplitter()),
+          mcpOutput ?? (line) => stdout.add(utf8.encode('$line\n')),
+          (options, output) => runReadCommand(
+            parser.parse(['--config=$encoded', ...options]),
+            client,
+            output,
+          ),
+          job: job,
+          launch: (job, once) => _execute(
+            job.config,
+            client,
+            stateDirectory,
+            once: once,
+            job: job,
+          ),
+        );
+      } finally {
+        await job?.close();
+      }
+      return 0;
+    }
+    if (browserLogin && !args.wasParsed('action')) {
+      throw const FormatException('网页登录请显式指定 --action 或 --mcp');
+    }
+    if (args.rest.isNotEmpty || (args['config'] == null && !browserLogin)) {
       throw FormatException('请指定 --config\n${parser.usage}');
     }
     if (args['action'] != 'run') {
       final action = args['action'] as String;
-      final common = {'config', 'action', 'help', 'version'};
+      final common = {
+        'config',
+        'action',
+        'help',
+        'version',
+        'passkey',
+        'interactive-login',
+      };
       final allowed = switch (action) {
-        'account' => common,
+        'account' || 'plan' => common,
         'selected' => {...common, 'turn'},
         'count' => {...common, 'turn', 'lesson'},
         _ => parser.options.keys.toSet().difference({
@@ -101,6 +218,23 @@ Future<int> runCli(
           args['check'] as bool ||
           args['acknowledge-uncertain'] as bool) {
         throw const FormatException('只读 action 不能与自动选课参数混用');
+      }
+      if (action == 'plan') {
+        if (browserLogin) throw const FormatException('plan 仅预览配置，无需网页登录');
+        final plan = SelectionJob(
+          AutomationConfig.fromBase64(args['config'] as String),
+        );
+        (readOutput ?? (value) => stdout.writeln(jsonEncode(value)))(
+          plan.status(),
+        );
+        return 0;
+      }
+      if (browserLogin) {
+        final encoded = await authenticate(
+          args['config'] as String?,
+          writing: false,
+        );
+        args = parser.parse([...arguments, '--config=$encoded']);
       }
       final config = ClientConfig.fromBase64(args['config'] as String);
       api = (apiFactory ?? ApiService.new)()..setAuthorization(config.token);
@@ -134,10 +268,48 @@ Future<int> runCli(
     if (readOptions.any(args.wasParsed)) {
       throw const FormatException('查询参数需要指定只读 --action');
     }
-    final config = AutomationConfig.fromBase64(args['config'] as String);
-    lease = await ExecutionLease.acquire(config.studentId);
-    api = (apiFactory ?? ApiService.new)()..setAuthorization(config.token)
+    final encoded = await authenticate(
+      args['config'] as String?,
+      writing: true,
+    );
+    final config = AutomationConfig.fromBase64(encoded!);
+    api = (apiFactory ?? ApiService.new)()
+      ..setAuthorization(config.token)
       ..setPortalSession(config.portalSession);
+    return await _execute(
+      config,
+      api,
+      stateDirectory,
+      once: args['once'] as bool,
+      checkOnly: args['check'] as bool,
+      acknowledge: args['acknowledge-uncertain'] as bool,
+    );
+  } catch (e) {
+    stderr.writeln(
+      AuthTokenNormalizer.redact(
+        e is FormatException ? e.message.toString() : e.toString(),
+      ),
+    );
+    return 1;
+  } finally {
+    api?.close();
+  }
+}
+
+Future<int> _execute(
+  AutomationConfig config,
+  ApiService api,
+  Directory? stateDirectory, {
+  required bool once,
+  bool checkOnly = false,
+  bool acknowledge = false,
+  SelectionJob? job,
+}) async {
+  var resultCode = 0;
+  final lease = await ExecutionLease.acquire(config.studentId);
+  StreamSubscription<ProcessSignal>? interrupt;
+  StreamSubscription<ProcessSignal>? terminate;
+  try {
     final directory = stateDirectory ?? defaultStateDirectory();
     final stateFile = File(
       '${directory.path}/${config.studentId}-${config.turnId}-${config.semesterId}.state.json',
@@ -157,7 +329,7 @@ Future<int> runCli(
         );
         states[state.lessonId] = state;
       }
-      if (args['acknowledge-uncertain'] as bool) {
+      if (acknowledge) {
         for (final entry in Map<int, TaskUpdate>.from(states).entries) {
           if (entry.value.phase == TaskPhase.submitting ||
               entry.value.phase == TaskPhase.uncertain) {
@@ -177,7 +349,7 @@ Future<int> runCli(
       );
       if (removedUncertain) throw StateError('状态文件仍有未确认提交，请先在官网核对');
     }
-    final checkOnly = args['check'] as bool;
+    job?.states.addAll(states);
     final names = {for (final t in config.targets) t.lessonId: t.name};
     final lastPrinted = <int, String>{};
     Future<void> record(TaskUpdate update) async {
@@ -198,6 +370,10 @@ Future<int> runCli(
         final temp = File('${stateFile.path}.tmp');
         await temp.writeAsString(text, flush: true);
         await temp.rename(stateFile.path);
+      }
+      if (job != null) {
+        job.states[update.lessonId] = update;
+        return;
       }
       final line = '${update.phase.name}: ${update.message}';
       if (update.action == 'session' || lastPrinted[update.lessonId] != line) {
@@ -224,8 +400,13 @@ Future<int> runCli(
     interrupt = ProcessSignal.sigint.watch().listen(stop);
     if (!Platform.isWindows)
       terminate = ProcessSignal.sigterm.watch().listen(stop);
-    stdout.writeln(checkOnly ? '只读检查中…' : '开始运行；按 Ctrl+C 停止。');
-    await runner.run(checkOnly: checkOnly, once: args['once'] as bool);
+    if (job == null) {
+      stdout.writeln(checkOnly ? '只读检查中…' : '开始运行；按 Ctrl+C 停止。');
+    } else {
+      job.runner = runner;
+      if (job.stopping) return 130;
+    }
+    await runner.run(checkOnly: checkOnly, once: once);
     if (runner.cancellation.isCancelled) {
       resultCode = 130;
     } else if (states.values.any(
@@ -238,19 +419,12 @@ Future<int> runCli(
         )) {
       resultCode = 3;
     }
-    stdout.writeln(checkOnly ? '检查完成，未提交选课。' : '运行结束（退出码 $resultCode）。');
-  } catch (e) {
-    stderr.writeln(
-      AuthTokenNormalizer.redact(
-        e is FormatException ? e.message.toString() : e.toString(),
-      ),
-    );
-    resultCode = 1;
+    if (job == null)
+      stdout.writeln(checkOnly ? '检查完成，未提交选课。' : '运行结束（退出码 $resultCode）。');
   } finally {
     await interrupt?.cancel();
     await terminate?.cancel();
-    api?.close();
-    await lease?.release();
+    await lease.release();
   }
   return resultCode;
 }

@@ -43,6 +43,44 @@ Windows 网页登录后导出的完整抢课配置还包含 `portalSession`，�
 
 完整说明、独立编译方式和恢复规则见 [CLI 文档](docs/cli.md)。
 
+## Agent 接入 MCP
+
+将 GUI 导出的只读 Base64 配置通过客户端的密钥管理功能注入子进程环境变量 `EAMS_CONFIG`。不要把配置写进仓库或发给模型。在支持 stdio 的 MCP 客户端中注册已编译的 CLI：
+
+```json
+{
+  "mcpServers": {
+    "eams": {
+      "command": "eams",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+`eams` 需在 PATH 中，也可替换为可执行文件的绝对路径。若客户端不继承环境变量，请显式允许传递 `EAMS_CONFIG`。源码运行时，先在 `packages/eams_core` 执行 `dart pub get`，再用 `dart` 作为命令，参数为 `["/绝对路径/packages/eams_core/bin/eams.dart", "--mcp"]`。
+
+重启客户端后，用 `eams_account` 查看开放轮次。将 [ecnu-eams](skills/ecnu-eams/SKILL.md) 所在目录复制到 Agent 的 skills 目录。
+
+**允许 Agent 真实选课**：在 GUI 配好目标和优先级，将完整配置注入 `EAMS_CONFIG`，把参数改为 `["--mcp", "--allow-selection"]` 并重启。默认只读模式没有提交工具。启用后 Agent 可执行整份目标清单，建议在客户端为 `eams_selection_start` 开启逐次审批。也可直接通过 CLI 预览和执行，见 [Agent 选课](docs/cli.md#agent-选课)。
+
+## 交互式账号密码登录
+
+使用下节的 Python 环境，运行 `eams --interactive-login --action selected` 或 `eams --mcp --interactive-login`。在独立 Edge 窗口的学校官网完成账号密码登录和二次验证，默认等待 10 分钟。进入门户后打开“选课”，再在本机提示框点击确定。无需密钥，不向命令行或 Agent 提供密码。只读查询可不带配置；自动选课仍需完整配置。不要与 `--passkey` 混用。
+
+## 使用 ECNU SSO 密钥登录
+
+CLI 和 MCP 支持 [ecnu-sso-passkey](../ecnu-sso-passkey) 已绑定的软件密钥。需要桌面环境、Edge、Python（含 Tkinter）和安装了 `ecnu-sso-passkey[selenium]` 的解释器。以下 PowerShell 示例从仓库根目录运行：
+
+```powershell
+$env:EAMS_PASSKEY_PYTHON = (Resolve-Path ..\\ecnu-sso-passkey\\.venv\\Scripts\\python.exe).Path
+eams --passkey ..\\ecnu-sso-passkey\\ecnu.keystore --action selected
+```
+
+在打开的 Edge 窗口进入选课服务，然后在登录提示框点确定。只读查询不需要导出配置；若已提供配置，保留学生和轮次限制。自动选课仍需完整目标配置和显式 `--action run`。密钥登录仅替换本次进程的凭据，失败不会使用旧 Token。不要同时用其他程序操作同一密钥。
+
+MCP 在 `args` 中追加 `\"--passkey\", \"密钥文件的绝对路径\"`，将 `EAMS_PASSKEY_PYTHON` 传给服务，并为手动确认预留启动超时。密钥登录发生在启动时，不是模型可调用的工具。
+
 ## 运行边界
 
 - GUI 必须保持运行；没有手机后台常驻或电脑防休眠机制。长时间运行可以交给 CLI，运行设备仍需保持唤醒。
